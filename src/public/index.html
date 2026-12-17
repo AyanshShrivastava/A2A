@@ -34,6 +34,15 @@
 
     <!-- Main View: Live Workspace -->
     <main id="view-board" class="view active">
+      <!-- Latest Human Note Banner (shown when a human note exists) -->
+      <section id="human-note-banner" class="human-note-banner card hidden">
+        <div class="human-note-head">
+          <span class="eyebrow" style="color:var(--human);">📌 PINNED HUMAN NOTE</span>
+          <span id="human-note-meta" class="muted-text mono"></span>
+        </div>
+        <div id="human-note-body" class="human-note-body"></div>
+      </section>
+
       <!-- Project Charter Banner -->
       <section class="charter-banner card">
         <div class="charter-main">

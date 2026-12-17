@@ -93,6 +93,17 @@ function closeModal() {
 }
 
 function renderCharter(snap) {
+  const humanNotes = (snap.recentMessages || []).filter((m) => m.kind === "human_note");
+  const latestNote = humanNotes.length ? humanNotes[humanNotes.length - 1] : null;
+  const noteBanner = $("human-note-banner");
+  if (latestNote) {
+    $("human-note-meta").textContent = `${latestNote.toAgent ? `To @${latestNote.toAgent}` : "To All Peers"} · ${formatTime(latestNote.createdAt)}`;
+    $("human-note-body").textContent = latestNote.body;
+    noteBanner.classList.remove("hidden");
+  } else {
+    noteBanner.classList.add("hidden");
+  }
+
   const { charter, stats } = snap;
   $("charter-project-name").textContent = charter.projectName;
   $("charter-goal").textContent = charter.goal;
