@@ -156,10 +156,17 @@ export interface BoardTask {
   reviewedBy: string | null;
   reviewOutcome: ReviewVerdict | null;
   reviewNotes: string | null;
+  archived: boolean;
   version: number;
   createdAt: string;
   updatedAt: string;
   latestHandoff?: HandoffRecord | null;
+}
+
+export interface HumanNoteState {
+  latestSeq: number;
+  dismissedSeq: number;
+  pinnedNote: A2AMessage | null;
 }
 
 export interface A2AMessage {
@@ -196,12 +203,14 @@ export interface WorkspaceSnapshot {
   decisions: BlackboardDecision[];
   handoffs: HandoffRecord[];
   recentMessages: A2AMessage[];
+  humanNoteState: HumanNoteState;
   stats: {
     onlineAgents: number;
     openTasks: number;
     inProgressTasks: number;
     needsReviewTasks: number;
     doneTasks: number;
+    archivedTasks: number;
     activeLocks: number;
     agreedDecisions: number;
     openHandoffs: number;

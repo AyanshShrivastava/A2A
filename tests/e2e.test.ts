@@ -507,3 +507,192 @@ test("Stdio MCP bridge fallback and Human-in-the-loop dashboard APIs work end-to
     rmSync(tempDir, { recursive: true, force: true });
   }
 });
+
+test("Minimalist A2A Hub dashboard assets expose the Linear-grade shell, drawer, and rail contracts", async () => {
+  const tempDir = mkdtempSync(join(tmpdir(), "a2a-hub-ui-"));
+  const dbPath = join(tempDir, "hub.db");
+  const hub = await startHubServer({ port: 0, host: "127.0.0.1", dbPath });
+  try {
+    const html = await (await fetch(`${hub.baseUrl}/`)).text();
+    const css = await (await fetch(`${hub.baseUrl}/styles.css`)).text();
+    const js = await (await fetch(`${hub.baseUrl}/app.js`)).text();
+
+    // Backward-compatible hub identity
+    assert.match(html, /Peer-to-Peer A2A Collaboration Hub/);
+
+    // Slim topbar, peer pills/popover, collapsible goal + note bar, drawer, rail, setup
+    for (const token of [
+      'class="topbar"',
+      'id="peer-pills"',
+      'id="peer-popover"',
+      'id="goal-toggle"',
+      'id="goal-detail"',
+      'id="human-note-banner"',
+      'id="note-toggle"',
+      'id="btn-dismiss-note"',
+      'id="toggle-done"',
+      'id="toggle-archived"',
+      'id="task-drawer"',
+      'id="drawer-backdrop"',
+      'id="feed-search"',
+      'id="feed-filters"',
+      'id="human-composer"',
+      'id="setup-agent-tabs"',
+      'id="setup-config-panel"',
+      'id="starter-prompt-pre"',
+      'id="kanban-board"',
+    ]) {
+      assert.ok(html.includes(token), `index.html must include ${token}`);
+    }
+    // Heavy stacked legacy sections are gone
+    for (const legacy of ["charter-banner", "roster-section", "locks-bar"]) {
+      assert.equal(html.includes(legacy), false, `index.html must not contain legacy ${legacy}`);
+    }
+
+    // Calm monochrome dark aesthetic + slide-over drawer + 100vh fit
+    assert.ok(css.includes("#09090b"));
+    assert.ok(css.includes("#111114"));
+    assert.ok(css.includes("height: 100vh"));
+    assert.ok(css.includes(".task-drawer"));
+    assert.ok(css.includes(".drawer-backdrop"));
+    assert.ok(css.includes("translateX(100%)"));
+    assert.equal(css.includes("linear-gradient"), false, "No noisy gradients in minimalist styles");
+    for (const dot of [".dot-green", ".dot-amber", ".dot-sky", ".dot-emerald", ".dot-red"]) {
+      assert.ok(css.includes(dot), `styles.css must define semantic ${dot}`);
+    }
+
+    // Drawer actions, note dismiss, lock cleanup, and feed expand wiring
+    for (const token of [
+      "submit-panel",
+      "submit-confirm",
+      "handoff-panel",
+      "handoff-confirm",
+      "review-panel",
+      "review-confirm",
+      '"archive"',
+      '"unarchive"',
+      "/api/human-note/dismiss",
+      "/api/locks/cleanup",
+      "humanNoteState",
+      "expandedMessages",
+      "data-expand-msg",
+    ]) {
+      assert.ok(js.includes(token), `app.js must wire ${token}`);
+    }
+  } finally {
+    await hub.close();
+    rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
+test("Minimalist V2 APIs: archive, feed filters, human-note dismiss, and lock cleanup", async () => {
+  const tempDir = mkdtempSync(join(tmpdir(), "a2a-hub-v2-"));
+  const dbPath = join(tempDir, "hub.db");
+  const hub = await startHubServer({ port: 0, host: "127.0.0.1", dbPath });
+  const post = async (path: string, body: Record<string, unknown>) =>
+    fetch(`${hub.baseUrl}${path}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  try {
+    const mk = async (title: string) =>
+      (await (await post("/api/tasks", { title, createdBy: "human", priority: "medium" })).json()) as {
+        task: { id: string };
+      };
+    const a = await mk("Archive me");
+    const b = await mk("Complete then archive");
+
+    // Archive + unarchive via PATCH, archived tasks included in snapshot by default
+    const arch = await fetch(`${hub.baseUrl}/api/tasks/${a.task.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ archived: true }),
+    });
+    assert.equal(arch.status, 200);
+    assert.equal(((await arch.json()) as { task: { archived: boolean } }).task.archived, true);
+
+    const snapAll = (await (await fetch(`${hub.baseUrl}/api/snapshot`)).json()) as {
+      tasks: Array<{ id: string; archived: boolean }>;
+      stats: { archivedTasks: number };
+    };
+    assert.equal(snapAll.tasks.find((t) => t.id === a.task.id)?.archived, true);
+    assert.equal(snapAll.stats.archivedTasks, 1);
+
+    const snapActive = (await (
+      await fetch(`${hub.baseUrl}/api/snapshot?includeArchived=false`)
+    ).json()) as { tasks: Array<{ id: string }> };
+    assert.equal(snapActive.tasks.some((t) => t.id === a.task.id), false);
+
+    const unarch = await post(`/api/tasks/${a.task.id}/archive`, { archived: false, actor: "human" });
+    assert.equal(unarch.status, 200);
+    assert.equal(((await unarch.json()) as { task: { archived: boolean } }).task.archived, false);
+
+    // Complete task b, then archive all done tasks
+    await post(`/api/tasks/${b.task.id}/claim`, { agentId: "antigravity" });
+    await post(`/api/tasks/${b.task.id}/submit-review`, { agentId: "antigravity", summary: "Finished work" });
+    await post(`/api/tasks/${b.task.id}/review`, {
+      reviewerAgentId: "freebuff",
+      verdict: "approved",
+      feedback: "Verified",
+    });
+    const archiveDone = (await (await post("/api/tasks/archive-done", { actor: "human" })).json()) as {
+      ok: boolean;
+      archivedCount: number;
+    };
+    assert.equal(archiveDone.ok, true);
+    assert.equal(archiveDone.archivedCount, 1);
+
+    // Feed kind + search filters
+    await post("/api/messages", {
+      fromAgent: "human",
+      kind: "human_note",
+      body: "Pinned unicorn note for the team",
+    });
+    await post("/api/messages", {
+      fromAgent: "copilot",
+      toAgent: "freebuff",
+      kind: "direct",
+      body: "Direct ping without the magic word",
+    });
+    const byKind = (await (await fetch(`${hub.baseUrl}/api/messages?kind=human_note`)).json()) as {
+      messages: Array<{ kind: string; body: string }>;
+    };
+    assert.ok(byKind.messages.length >= 1);
+    assert.ok(byKind.messages.every((m) => m.kind === "human_note"));
+    const bySearch = (await (await fetch(`${hub.baseUrl}/api/messages?search=unicorn`)).json()) as {
+      messages: Array<{ body: string }>;
+    };
+    assert.equal(bySearch.messages.length, 1);
+    assert.match(bySearch.messages[0].body, /unicorn/);
+
+    // Human note pinned state + dismiss
+    const snapNote = (await (await fetch(`${hub.baseUrl}/api/snapshot`)).json()) as {
+      humanNoteState: { latestSeq: number; pinnedNote: { seq: number; body: string } | null };
+    };
+    assert.ok(snapNote.humanNoteState.pinnedNote);
+    assert.match(snapNote.humanNoteState.pinnedNote?.body || "", /unicorn/);
+    const dismissed = (await (
+      await post("/api/human-note/dismiss", { seq: snapNote.humanNoteState.latestSeq })
+    ).json()) as { ok: boolean; humanNoteState: { pinnedNote: unknown } };
+    assert.equal(dismissed.ok, true);
+    assert.equal(dismissed.humanNoteState.pinnedNote, null);
+
+    // Stale lock cleanup
+    const locked = await post("/api/locks/acquire", {
+      agentId: "antigravity",
+      resources: ["temp/lock-cleanup.txt"],
+      ttlSeconds: 30,
+    });
+    assert.equal(locked.status, 200);
+    const cleaned = (await (await post("/api/locks/cleanup", { actor: "human", force: true })).json()) as {
+      ok: boolean;
+      cleared: number;
+    };
+    assert.equal(cleaned.ok, true);
+    assert.ok(cleaned.cleared >= 1);
+  } finally {
+    await hub.close();
+    rmSync(tempDir, { recursive: true, force: true });
+  }
+});

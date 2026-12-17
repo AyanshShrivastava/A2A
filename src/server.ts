@@ -94,7 +94,8 @@ export async function startHubServer(
 
   app.get("/api/snapshot", (req, res) => {
     const limit = Number(req.query.messageLimit ?? 50);
-    res.json(store.getSnapshot(Number.isFinite(limit) ? limit : 50));
+    const includeArchived = req.query.includeArchived !== "false";
+    res.json(store.getSnapshot(Number.isFinite(limit) ? limit : 50, includeArchived));
   });
 
   app.get("/api/setup", (_req, res) => {
@@ -192,6 +193,8 @@ export async function startHubServer(
       claimedBy: req.query.claimedBy as string | undefined,
       tag: req.query.tag as string | undefined,
       search: req.query.search as string | undefined,
+      includeArchived: req.query.includeArchived === "true",
+      archivedOnly: req.query.archivedOnly === "true",
     });
     res.json({ tasks });
   });
@@ -227,7 +230,26 @@ export async function startHubServer(
       priority: req.body?.priority as TaskPriority | undefined,
       title: req.body?.title,
       description: req.body?.description,
+      archived:
+        typeof req.body?.archived === "boolean" ? req.body.archived : undefined,
     });
+    if (!task) {
+      res.status(404).json({ ok: false, error: "Task not found" });
+      return;
+    }
+    res.json({ ok: true, task });
+  });
+
+  app.post("/api/tasks/archive-done", (req, res) => {
+    const actor = String(req.body?.actor ?? "human").trim() || "human";
+    const archivedCount = store.archiveDoneTasks(actor);
+    res.json({ ok: true, archivedCount });
+  });
+
+  app.post("/api/tasks/:taskId/archive", (req, res) => {
+    const archived = req.body?.archived !== false;
+    const actor = String(req.body?.actor ?? "human").trim() || "human";
+    const task = store.archiveTask(req.params.taskId, archived, actor);
     if (!task) {
       res.status(404).json({ ok: false, error: "Task not found" });
       return;
@@ -359,12 +381,31 @@ export async function startHubServer(
     }
   });
 
+  app.post("/api/locks/cleanup", (req, res) => {
+    const force = Boolean(req.body?.force);
+    const actor = String(req.body?.actor ?? "human").trim() || "human";
+    const outcome = store.cleanupLocks(force, actor);
+    res.json({ ok: true, ...outcome });
+  });
+
+  app.post("/api/human-note/dismiss", (req, res) => {
+    const seq =
+      typeof req.body?.seq === "number" && Number.isFinite(req.body.seq)
+        ? req.body.seq
+        : undefined;
+    const outcome = store.dismissHumanNote(seq);
+    res.json({ ok: true, ...outcome });
+  });
+
   // Messages
   app.get("/api/messages", (req, res) => {
+    const rawSearch = (req.query.search ?? req.query.q) as string | undefined;
     const messages = store.readMessages({
       threadId: req.query.threadId as string | undefined,
       taskId: req.query.taskId as string | undefined,
       toAgent: req.query.toAgent as string | undefined,
+      kind: req.query.kind as MessageKind | undefined,
+      search: rawSearch,
       sinceSeq: req.query.sinceSeq ? Number(req.query.sinceSeq) : undefined,
       limit: req.query.limit ? Number(req.query.limit) : 80,
     });

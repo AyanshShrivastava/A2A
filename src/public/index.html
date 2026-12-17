@@ -3,170 +3,159 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>A2A Peer Collaboration Hub — Antigravity + Freebuff + Copilot</title>
+  <title>A2A Hub — Peer-to-Peer A2A Collaboration Hub</title>
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
   <div class="app-shell">
-    <!-- Top Header -->
+    <!-- Slim 48px topbar -->
     <header class="topbar">
-      <div class="brand">
-        <div class="brand-mark" aria-hidden="true">⇄</div>
-        <div>
-          <h1>Peer-to-Peer A2A Collaboration Hub</h1>
-          <p class="subtitle">Equal three-agent team · Google Antigravity · Freebuff · VS Code Copilot</p>
+      <div class="topbar-left">
+        <div class="brand" title="A2A Hub">
+          <span class="brand-mark" aria-hidden="true">⇄</span>
+          <span class="brand-name">A2A Hub</span>
         </div>
+        <div id="peer-pills" class="peer-pills" aria-label="Peer status"></div>
       </div>
 
-      <div class="topbar-meta">
-        <span id="sse-badge" class="pill pill-connecting">○ Connecting…</span>
-        <span id="port-badge" class="pill pill-neutral">Port 4310 · Isolated from :8501</span>
-        <nav class="tab-nav" role="tablist">
-          <button id="tab-board" class="tab-btn active" data-tab="board" type="button">
-            Live Workspace
-          </button>
-          <button id="tab-setup" class="tab-btn" data-tab="setup" type="button">
-            Setup &amp; Peer Charter
-          </button>
-        </nav>
+      <nav class="topnav" role="tablist" aria-label="Views">
+        <button id="tab-board" class="tab-btn active" data-tab="board" type="button" role="tab">Workspace</button>
+        <button id="tab-setup" class="tab-btn" data-tab="setup" type="button" role="tab">Setup &amp; Charter</button>
+      </nav>
+
+      <div class="topbar-right">
+        <span id="sse-badge" class="sse-badge connecting"><span class="dot"></span><span id="sse-label">Connecting</span></span>
+        <span id="port-badge" class="port-badge">:4310</span>
+        <button id="btn-edit-charter" class="btn btn-ghost btn-sm" type="button">Edit Goal</button>
+        <button id="btn-new-task" class="btn btn-primary btn-sm" type="button">+ New Task</button>
       </div>
     </header>
 
+    <!-- Peer popover (capabilities + locks) -->
+    <div id="peer-popover" class="peer-popover hidden" role="dialog" aria-label="Peer details"></div>
+
     <!-- Main View: Live Workspace -->
     <main id="view-board" class="view active">
-      <!-- Latest Human Note Banner (shown when a human note exists) -->
-      <section id="human-note-banner" class="human-note-banner card hidden">
-        <div class="human-note-head">
-          <span class="eyebrow" style="color:var(--human);">📌 PINNED HUMAN NOTE</span>
-          <span id="human-note-meta" class="muted-text mono"></span>
-        </div>
-        <div id="human-note-body" class="human-note-body"></div>
-      </section>
-
-      <!-- Project Charter Banner -->
-      <section class="charter-banner card">
-        <div class="charter-main">
-          <div class="charter-label-row">
-            <span class="eyebrow">SHARED BRAIN · PROJECT GOAL</span>
-            <span id="charter-workspace" class="workspace-tag hidden"></span>
-          </div>
-          <h2 id="charter-project-name">Peer-to-Peer A2A Workspace</h2>
-          <p id="charter-goal" class="charter-goal"></p>
-          <p id="charter-notes" class="charter-notes"></p>
-        </div>
-        <div class="charter-actions">
-          <div id="stats-strip" class="stats-strip"></div>
-          <div class="charter-btns">
-            <button id="btn-edit-charter" class="btn btn-secondary" type="button">Edit Goal</button>
-            <button id="btn-new-task" class="btn btn-primary" type="button">+ New Task</button>
+      <!-- Compact single-line collapsible context bar: Goal + Pinned Human Note -->
+      <section class="context-bar" aria-label="Project context">
+        <div class="context-item" id="goal-item">
+          <button id="goal-toggle" class="context-line" type="button" aria-expanded="false">
+            <span class="context-label">Goal</span>
+            <span id="goal-preview" class="context-value"></span>
+            <span class="context-chevron" aria-hidden="true">▾</span>
+          </button>
+          <div id="goal-detail" class="context-detail hidden">
+            <div class="context-detail-head">
+              <strong id="charter-project-name">Peer-to-Peer A2A Workspace</strong>
+              <span id="charter-workspace" class="workspace-tag mono hidden"></span>
+            </div>
+            <p id="charter-goal" class="context-detail-text"></p>
+            <p id="charter-notes" class="context-detail-notes"></p>
+            <div class="context-detail-foot">
+              <div id="stats-strip" class="stats-inline"></div>
+            </div>
           </div>
         </div>
-      </section>
 
-      <!-- Agent Roster & Status Bar -->
-      <section class="roster-section">
-        <div class="section-header">
-          <h3>Peer Roster &amp; Active Resource Locks</h3>
-          <span class="muted-text">All three agents share equal permissions — no central boss</span>
+        <div id="human-note-banner" class="context-item note-item hidden">
+          <button id="note-toggle" class="context-line" type="button" aria-expanded="false">
+            <span class="context-label note-label"><span class="dot dot-amber"></span>Pinned</span>
+            <span id="note-preview" class="context-value"></span>
+            <span class="context-chevron" aria-hidden="true">▾</span>
+          </button>
+          <div id="note-detail" class="context-detail hidden">
+            <div id="human-note-meta" class="note-meta mono"></div>
+            <div id="human-note-body" class="note-body"></div>
+            <div class="note-actions">
+              <button id="btn-dismiss-note" class="btn btn-ghost btn-xs" type="button">Dismiss</button>
+            </div>
+          </div>
         </div>
-        <div id="agent-roster" class="agent-roster"></div>
       </section>
 
-      <!-- Active Locks Strip (shown when locks exist) -->
-      <section id="locks-bar" class="locks-bar card hidden">
-        <div class="locks-bar-header">
-          <strong>🔒 Active Resource Locks</strong>
-          <span class="muted-text">Acquired atomically before editing to prevent clobbered files</span>
-        </div>
-        <div id="locks-list" class="locks-list"></div>
-      </section>
-
-      <!-- Workspace Split: Kanban Board + Right Rail (Feed, Decisions, Human Composer) -->
+      <!-- Workspace split: Kanban Board + Live A2A Rail -->
       <section class="workspace-grid">
-        <!-- Shared Kanban Board -->
         <div class="kanban-panel">
-          <div class="section-header">
-            <h3>Shared Kanban Board</h3>
-            <span class="muted-text">Work must pass through Mutual Peer Review before Done</span>
+          <div class="board-toolbar">
+            <h2 class="panel-title">Board</h2>
+            <div class="board-toggles">
+              <button id="toggle-done" class="toggle-chip active" type="button" aria-pressed="true">Done</button>
+              <button id="toggle-archived" class="toggle-chip" type="button" aria-pressed="false">Archived</button>
+            </div>
+            <span class="toolbar-spacer"></span>
+            <span id="board-summary" class="muted-sm"></span>
           </div>
+
           <div id="kanban-board" class="kanban-board">
-            <div class="kanban-col" data-status="open">
-              <div class="kanban-col-head">
-                <span>Proposals / Open</span>
+            <section class="kanban-col" data-status="open">
+              <header class="kanban-col-head">
+                <span class="col-title"><span class="dot dot-sky"></span>Open</span>
                 <span class="count-badge" id="count-open">0</span>
-              </div>
+              </header>
               <div class="kanban-cards" id="col-open"></div>
-            </div>
-            <div class="kanban-col" data-status="in_progress">
-              <div class="kanban-col-head">
-                <span>In Progress</span>
+            </section>
+            <section class="kanban-col" data-status="in_progress">
+              <header class="kanban-col-head">
+                <span class="col-title"><span class="dot dot-green"></span>In Progress</span>
                 <span class="count-badge" id="count-in_progress">0</span>
-              </div>
+              </header>
               <div class="kanban-cards" id="col-in_progress"></div>
-            </div>
-            <div class="kanban-col" data-status="needs_review">
-              <div class="kanban-col-head">
-                <span>Needs Peer Review</span>
+            </section>
+            <section class="kanban-col" data-status="needs_review">
+              <header class="kanban-col-head">
+                <span class="col-title"><span class="dot dot-amber"></span>Review</span>
                 <span class="count-badge" id="count-needs_review">0</span>
-              </div>
+              </header>
               <div class="kanban-cards" id="col-needs_review"></div>
-            </div>
-            <div class="kanban-col" data-status="done">
-              <div class="kanban-col-head">
-                <span>Done</span>
+            </section>
+            <section class="kanban-col" data-status="done">
+              <header class="kanban-col-head">
+                <span class="col-title"><span class="dot dot-emerald"></span>Done</span>
                 <span class="count-badge" id="count-done">0</span>
-              </div>
+              </header>
               <div class="kanban-cards" id="col-done"></div>
-            </div>
+            </section>
           </div>
         </div>
 
-        <!-- Right Rail -->
         <aside class="right-rail">
-          <!-- Feed vs Blackboard Toggle -->
-          <div class="rail-card card">
-            <div class="rail-tabs">
-              <button class="rail-tab active" data-rail="feed" type="button">
-                A2A Feed <span id="feed-count" class="mini-badge">0</span>
-              </button>
-              <button class="rail-tab" data-rail="decisions" type="button">
-                Blackboard Decisions <span id="decisions-count" class="mini-badge">0</span>
-              </button>
-              <button class="rail-tab" data-rail="handoffs" type="button">
-                Handoffs <span id="handoffs-count" class="mini-badge">0</span>
-              </button>
+          <div class="rail-card">
+            <div class="rail-tabs" role="tablist">
+              <button class="rail-tab active" data-rail="feed" type="button">Feed <span id="feed-count" class="mini-badge">0</span></button>
+              <button class="rail-tab" data-rail="decisions" type="button">Decisions <span id="decisions-count" class="mini-badge">0</span></button>
+              <button class="rail-tab" data-rail="handoffs" type="button">Handoffs <span id="handoffs-count" class="mini-badge">0</span></button>
             </div>
 
-            <!-- Feed Panel -->
             <div id="rail-feed" class="rail-panel active">
-              <div class="filter-row" id="feed-filters">
-                <button class="filter-chip active" data-filter="all" type="button">All</button>
-                <button class="filter-chip" data-filter="handoff" type="button">Handoffs</button>
-                <button class="filter-chip" data-filter="review" type="button">Reviews</button>
-                <button class="filter-chip" data-filter="decision" type="button">Decisions</button>
-                <button class="filter-chip" data-filter="direct" type="button">Direct Pings</button>
+              <div class="feed-toolbar">
+                <input id="feed-search" class="feed-search" type="search" placeholder="Search feed…" aria-label="Search feed" autocomplete="off" />
+                <div class="filter-row" id="feed-filters">
+                  <button class="filter-chip active" data-filter="all" type="button">All</button>
+                  <button class="filter-chip" data-filter="human" type="button">Human</button>
+                  <button class="filter-chip" data-filter="review" type="button">Reviews</button>
+                  <button class="filter-chip" data-filter="handoff" type="button">Handoffs</button>
+                  <button class="filter-chip" data-filter="direct" type="button">Direct</button>
+                </div>
               </div>
               <div id="feed-list" class="feed-list"></div>
             </div>
 
-            <!-- Blackboard Decisions Panel -->
             <div id="rail-decisions" class="rail-panel">
               <div class="panel-actions-row">
-                <span class="muted-text">Agreed technical &amp; creative specs</span>
-                <button id="btn-new-decision" class="btn btn-xs btn-secondary" type="button">+ Record Decision</button>
+                <span class="muted-sm">Agreed specs on the blackboard</span>
+                <button id="btn-new-decision" class="btn btn-ghost btn-xs" type="button">+ Decision</button>
               </div>
-              <div id="decisions-list" class="decisions-list"></div>
+              <div id="decisions-list" class="feed-list"></div>
             </div>
 
-            <!-- Handoffs Panel -->
             <div id="rail-handoffs" class="rail-panel">
               <div class="panel-actions-row">
-                <span class="muted-text">Mid-task quota/blocker handoffs for zero lost context</span>
+                <span class="muted-sm">Mid-task handoffs</span>
               </div>
-              <div id="handoffs-list" class="handoffs-list"></div>
+              <div id="handoffs-list" class="feed-list"></div>
             </div>
 
-            <!-- Human-in-the-Loop Input Bar -->
+            <!-- Docked Human Composer -->
             <form id="human-composer" class="human-composer">
               <div class="composer-controls">
                 <select id="composer-mode" aria-label="Action mode">
@@ -175,19 +164,16 @@
                   <option value="task">Propose Open Task</option>
                 </select>
                 <select id="composer-target" aria-label="Target peer">
-                  <option value="all">To: All 3 Peers</option>
+                  <option value="all">To: All Peers</option>
                   <option value="antigravity">To: @antigravity</option>
                   <option value="freebuff">To: @freebuff</option>
                   <option value="copilot">To: @copilot</option>
                 </select>
+                <span class="composer-hint mono" aria-hidden="true">⌘↵</span>
               </div>
               <div class="composer-input-row">
-                <textarea
-                  id="composer-input"
-                  rows="2"
-                  placeholder="Drop a project goal, steer priorities, or message all three agents… (Cmd/Ctrl + Enter to send)"
-                ></textarea>
-                <button class="btn btn-primary" type="submit">Send</button>
+                <textarea id="composer-input" rows="1" placeholder="Message the agents… (Cmd/Ctrl + Enter to send)"></textarea>
+                <button class="btn btn-primary btn-sm" type="submit">Send</button>
               </div>
             </form>
           </div>
@@ -195,48 +181,67 @@
       </section>
     </main>
 
-    <!-- Second View: Setup & Peer Charter -->
+    <!-- Second View: Setup & Charter -->
     <main id="view-setup" class="view">
-      <section class="setup-intro card">
-        <div>
-          <span class="eyebrow">ONE-CLICK CONNECTION SETUP</span>
-          <h2>Plug Google Antigravity, Freebuff, and VS Code Copilot into the Local A2A Hub</h2>
-          <p class="muted-text">
-            Each client connects simultaneously over local Streamable HTTP MCP (with an optional stdio bridge fallback).
-            This hub stays on its own local port so <code>localhost:8501</code> remains free for your Roblox Animation Previewer.
-          </p>
-        </div>
-        <div class="setup-transport-toggle">
-          <button id="toggle-http" class="btn btn-primary" type="button">Streamable HTTP (Recommended)</button>
-          <button id="toggle-stdio" class="btn btn-secondary" type="button">Stdio Bridge Fallback</button>
-        </div>
-      </section>
-
-      <section id="setup-configs-grid" class="setup-configs-grid"></section>
-
-      <section class="starter-prompt-card card">
-        <div class="starter-header">
-          <div>
-            <span class="eyebrow">PEER TEAM CHARTER</span>
-            <h3>Copyable "Peer Team Protocol" Starter Prompt</h3>
-            <p class="muted-text">Paste this into each agent session so Antigravity, Freebuff, and VS Code Copilot follow the exact same peer-to-peer workflow.</p>
-          </div>
-          <div class="prompt-controls">
-            <div class="prompt-role-pills" id="prompt-role-pills">
-              <button class="filter-chip active" data-role="generic" type="button">Universal</button>
-              <button class="filter-chip" data-role="antigravity" type="button">Antigravity</button>
-              <button class="filter-chip" data-role="freebuff" type="button">Freebuff</button>
-              <button class="filter-chip" data-role="copilot" type="button">VS Code Copilot</button>
+      <div class="setup-wrap">
+        <section class="card setup-panel">
+          <div class="setup-head">
+            <div>
+              <span class="eyebrow">Connection Setup</span>
+              <h2>Connect agents to the local A2A Hub</h2>
+              <p class="muted-sm setup-sub">
+                Each client connects over local Streamable HTTP MCP (or the stdio bridge). This hub stays on its own
+                port so <code>localhost:8501</code> stays free for the Roblox Animation Previewer.
+              </p>
             </div>
-            <button id="btn-copy-prompt" class="btn btn-primary" type="button">Copy Starter Prompt</button>
+            <div class="segmented" id="setup-transport" role="group" aria-label="Transport">
+              <button id="toggle-http" class="seg-btn active" type="button">Streamable HTTP</button>
+              <button id="toggle-stdio" class="seg-btn" type="button">Stdio Bridge</button>
+            </div>
           </div>
-        </div>
-        <pre id="starter-prompt-pre" class="code-block"></pre>
-      </section>
+          <div id="setup-agent-tabs" class="setup-agent-tabs" role="tablist" aria-label="Agent setup"></div>
+          <div id="setup-config-panel" class="setup-config-panel"></div>
+        </section>
+
+        <section class="card starter-prompt-card">
+          <div class="starter-header">
+            <div>
+              <span class="eyebrow">Peer Team Charter</span>
+              <h3>Peer Team Protocol starter prompt</h3>
+              <p class="muted-sm">Paste this into each agent session so all peers follow the same workflow.</p>
+            </div>
+            <div class="prompt-controls">
+              <div class="prompt-role-pills" id="prompt-role-pills">
+                <button class="filter-chip active" data-role="generic" type="button">Universal</button>
+                <button class="filter-chip" data-role="antigravity" type="button">Antigravity</button>
+                <button class="filter-chip" data-role="freebuff" type="button">Freebuff</button>
+                <button class="filter-chip" data-role="copilot" type="button">Copilot</button>
+              </div>
+              <button id="btn-copy-prompt" class="btn btn-primary btn-sm" type="button">Copy Prompt</button>
+            </div>
+          </div>
+          <pre id="starter-prompt-pre" class="code-block"></pre>
+        </section>
+      </div>
     </main>
   </div>
 
-  <!-- Modal Backdrop -->
+  <!-- Slide-over Task Drawer -->
+  <div id="drawer-backdrop" class="drawer-backdrop"></div>
+  <aside id="task-drawer" class="task-drawer" role="dialog" aria-modal="true" aria-label="Task details" aria-hidden="true">
+    <header class="drawer-head">
+      <div class="drawer-head-meta">
+        <span id="drawer-task-id" class="task-id">T-0</span>
+        <span id="drawer-prio" class="prio-dot"></span>
+        <span id="drawer-status" class="status-pill"></span>
+      </div>
+      <button id="drawer-close" class="icon-btn" type="button" aria-label="Close task drawer">✕</button>
+    </header>
+    <div id="drawer-body" class="drawer-body"></div>
+    <footer id="drawer-actions" class="drawer-actions"></footer>
+  </aside>
+
+  <!-- Modal (forms, agent card) -->
   <div id="modal-backdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true">
     <div class="modal-card">
       <div class="modal-head">

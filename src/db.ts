@@ -12,6 +12,7 @@ import type {
   DecisionStatus,
   HandoffReason,
   HandoffRecord,
+  HumanNoteState,
   MessageKind,
   PeerAgent,
   ResourceLock,
@@ -153,9 +154,15 @@ export class HubStore {
         reviewed_by TEXT,
         review_outcome TEXT,
         review_notes TEXT,
+        archived INTEGER NOT NULL DEFAULT 0,
         version INTEGER NOT NULL DEFAULT 1,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS ui_state (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
       );
 
       CREATE TABLE IF NOT EXISTS resource_locks (
@@ -214,6 +221,18 @@ export class HubStore {
       CREATE INDEX IF NOT EXISTS idx_handoffs_task ON handoffs(task_id);
       CREATE INDEX IF NOT EXISTS idx_locks_owner ON resource_locks(owner_agent_id);
     `);
+
+    const taskCols = this.db
+      .prepare("PRAGMA table_info(tasks)")
+      .all() as Array<{ name: string }>;
+    if (!taskCols.some((c) => c.name === "archived")) {
+      this.db.exec(
+        "ALTER TABLE tasks ADD COLUMN archived INTEGER NOT NULL DEFAULT 0;"
+      );
+    }
+    this.db.exec(
+      "CREATE INDEX IF NOT EXISTS idx_tasks_archived ON tasks(archived);"
+    );
   }
 
   private buildPeerAgentCard(params: {
@@ -454,6 +473,7 @@ export class HubStore {
         ? (String(row.review_outcome) as ReviewVerdict)
         : null,
       reviewNotes: row.review_notes ? String(row.review_notes) : null,
+      archived: Boolean(row.archived),
       version: Number(row.version),
       createdAt: String(row.created_at),
       updatedAt: String(row.updated_at),
@@ -1932,6 +1952,8 @@ export class HubStore {
     threadId?: string;
     taskId?: string;
     toAgent?: string;
+    kind?: MessageKind;
+    search?: string;
     sinceSeq?: number;
     limit?: number;
   }): A2AMessage[] {
@@ -1949,6 +1971,17 @@ export class HubStore {
       const target = normalizeAgentId(params.toAgent);
       clauses.push("(to_agent = ? OR to_agent IS NULL)");
       args.push(target);
+    }
+    if (params?.kind) {
+      clauses.push("kind = ?");
+      args.push(params.kind);
+    }
+    if (params?.search && params.search.trim()) {
+      const q = `%${params.search.trim().toLowerCase()}%`;
+      clauses.push(
+        "(LOWER(body) LIKE ? OR LOWER(from_agent) LIKE ? OR LOWER(COALESCE(task_id, '')) LIKE ? OR LOWER(thread_id) LIKE ?)"
+      );
+      args.push(q, q, q, q);
     }
     if (params?.sinceSeq !== undefined) {
       clauses.push("seq > ?");
@@ -2100,9 +2133,16 @@ export class HubStore {
     claimedBy?: string;
     tag?: string;
     search?: string;
+    includeArchived?: boolean;
+    archivedOnly?: boolean;
   }): BoardTask[] {
     const clauses: string[] = [];
     const args: unknown[] = [];
+    if (params?.archivedOnly) {
+      clauses.push("archived = 1");
+    } else if (!params?.includeArchived) {
+      clauses.push("archived = 0");
+    }
     if (params?.status) {
       clauses.push("status = ?");
       args.push(params.status);
@@ -2178,6 +2218,7 @@ export class HubStore {
     priority?: TaskPriority;
     title?: string;
     description?: string;
+    archived?: boolean;
   }): BoardTask | null {
     const taskId = params.taskId.trim().toUpperCase();
     const now = nowIso();
@@ -2189,11 +2230,13 @@ export class HubStore {
       const current = this.mapTaskRow(row);
       const nextStatus = params.status ?? current.status;
       const nextClaimedBy = nextStatus === "open" ? null : current.claimedBy;
+      const nextArchived =
+        params.archived !== undefined ? params.archived : current.archived;
       this.db
         .prepare(
           `UPDATE tasks
            SET status = ?, priority = ?, title = ?, description = ?,
-               claimed_by = ?, version = version + 1, updated_at = ?
+               claimed_by = ?, archived = ?, version = version + 1, updated_at = ?
            WHERE id = ?`
         )
         .run(
@@ -2202,10 +2245,11 @@ export class HubStore {
           params.title?.trim() ?? current.title,
           params.description?.trim() ?? current.description,
           nextClaimedBy,
+          nextArchived ? 1 : 0,
           now,
           taskId
         );
-      if (nextStatus === "open" || nextStatus === "done") {
+      if (nextStatus === "open" || nextStatus === "done" || nextArchived) {
         this.db.prepare("DELETE FROM resource_locks WHERE task_id = ?").run(taskId);
       }
       const nextRow = this.db
@@ -2219,11 +2263,151 @@ export class HubStore {
         type: "task_updated",
         timestamp: now,
         actor: "human",
-        summary: `Human updated ${updated.id} -> ${updated.status}`,
+        summary: `Human updated ${updated.id} -> ${updated.status}${updated.archived ? " (archived)" : ""}`,
         data: { task: updated },
       });
     }
     return updated;
+  }
+
+  archiveTask(
+    taskIdRaw: string,
+    archived = true,
+    actor = "human"
+  ): BoardTask | null {
+    const taskId = taskIdRaw.trim().toUpperCase();
+    const now = nowIso();
+    const updated = this.withImmediateTx(() => {
+      const row = this.db
+        .prepare("SELECT * FROM tasks WHERE id = ?")
+        .get(taskId) as Record<string, unknown> | undefined;
+      if (!row) return null;
+      this.db
+        .prepare(
+          `UPDATE tasks
+           SET archived = ?, version = version + 1, updated_at = ?
+           WHERE id = ?`
+        )
+        .run(archived ? 1 : 0, now, taskId);
+      if (archived) {
+        this.db.prepare("DELETE FROM resource_locks WHERE task_id = ?").run(taskId);
+        this.db
+          .prepare("UPDATE agents SET current_task_id = NULL WHERE current_task_id = ?")
+          .run(taskId);
+      }
+      const nextRow = this.db
+        .prepare("SELECT * FROM tasks WHERE id = ?")
+        .get(taskId) as Record<string, unknown>;
+      return this.mapTaskRow(nextRow);
+    });
+    if (updated) {
+      this.events.emit({
+        type: "task_updated",
+        timestamp: now,
+        actor,
+        summary: `${archived ? "Archived" : "Restored"} ${updated.id}`,
+        data: { task: updated },
+      });
+    }
+    return updated;
+  }
+
+  archiveDoneTasks(actor = "human"): number {
+    const now = nowIso();
+    const archivedCount = this.withImmediateTx(() => {
+      const doneIds = this.db
+        .prepare("SELECT id FROM tasks WHERE status = 'done' AND archived = 0")
+        .all() as Array<{ id: string }>;
+      if (doneIds.length === 0) return 0;
+      const res = this.db
+        .prepare(
+          "UPDATE tasks SET archived = 1, version = version + 1, updated_at = ? WHERE status = 'done' AND archived = 0"
+        )
+        .run(now);
+      for (const { id } of doneIds) {
+        this.db.prepare("DELETE FROM resource_locks WHERE task_id = ?").run(id);
+        this.db
+          .prepare("UPDATE agents SET current_task_id = NULL WHERE current_task_id = ?")
+          .run(id);
+      }
+      return res.changes;
+    });
+    if (archivedCount > 0) {
+      this.events.emit({
+        type: "snapshot_changed",
+        timestamp: now,
+        actor,
+        summary: `Archived ${archivedCount} completed task(s)`,
+      });
+    }
+    return archivedCount;
+  }
+
+  getHumanNoteState(): HumanNoteState {
+    const latestRow = this.db
+      .prepare(
+        "SELECT * FROM messages WHERE kind = 'human_note' ORDER BY seq DESC LIMIT 1"
+      )
+      .get() as Record<string, unknown> | undefined;
+    const dismissedRow = this.db
+      .prepare("SELECT value FROM ui_state WHERE key = 'human_note_dismissed_seq'")
+      .get() as { value: string } | undefined;
+    const latestMsg = latestRow ? this.mapMessageRow(latestRow) : null;
+    const latestSeq = latestMsg ? latestMsg.seq : 0;
+    const dismissedSeq = dismissedRow ? Number(dismissedRow.value) || 0 : 0;
+    const pinnedNote = latestMsg && latestSeq > dismissedSeq ? latestMsg : null;
+    return {
+      latestSeq,
+      dismissedSeq,
+      pinnedNote,
+    };
+  }
+
+  dismissHumanNote(seq?: number): {
+    dismissedSeq: number;
+    humanNoteState: HumanNoteState;
+  } {
+    const now = nowIso();
+    const state = this.getHumanNoteState();
+    const targetSeq = Math.max(state.dismissedSeq, seq ?? state.latestSeq);
+    this.db
+      .prepare(
+        `INSERT INTO ui_state (key, value) VALUES ('human_note_dismissed_seq', ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value`
+      )
+      .run(String(targetSeq));
+    const humanNoteState = this.getHumanNoteState();
+    this.events.emit({
+      type: "snapshot_changed",
+      timestamp: now,
+      actor: "human",
+      summary: `Dismissed pinned human note through #${targetSeq}`,
+    });
+    return {
+      dismissedSeq: targetSeq,
+      humanNoteState,
+    };
+  }
+
+  cleanupLocks(force = false, actor = "human"): { cleared: number } {
+    const now = nowIso();
+    const cleared = this.withImmediateTx(() => {
+      let count = this.pruneExpiredLocksInternal(now);
+      if (force) {
+        const res = this.db.prepare("DELETE FROM resource_locks").run();
+        count += res.changes;
+      }
+      return count;
+    });
+    if (cleared > 0) {
+      this.events.emit({
+        type: "lock_released",
+        timestamp: now,
+        actor,
+        summary: `Cleaned up ${cleared} resource lock(s)`,
+      });
+    }
+    return { cleared };
   }
 
   deleteTask(taskIdRaw: string): boolean {
@@ -2266,14 +2450,18 @@ export class HubStore {
     return rows.map((r) => this.mapHandoffRow(r));
   }
 
-  getSnapshot(messageLimit = 40): WorkspaceSnapshot {
+  getSnapshot(messageLimit = 40, includeArchived = true): WorkspaceSnapshot {
     const charter = this.getCharter();
     const agents = this.listAgents();
-    const tasks = this.listTasks();
+    const allTasks = this.listTasks({ includeArchived: true });
+    const activeTasks = allTasks.filter((t) => !t.archived);
+    const tasks = includeArchived ? allTasks : activeTasks;
+    const archivedTasksCount = allTasks.length - activeTasks.length;
     const locks = this.listLocks();
     const decisions = this.listDecisions();
     const handoffs = this.listHandoffs(25);
     const recentMessages = this.readMessages({ limit: messageLimit });
+    const humanNoteState = this.getHumanNoteState();
 
     return {
       charter,
@@ -2283,12 +2471,14 @@ export class HubStore {
       decisions,
       handoffs,
       recentMessages,
+      humanNoteState,
       stats: {
         onlineAgents: agents.filter((a) => a.status !== "offline").length,
-        openTasks: tasks.filter((t) => t.status === "open").length,
-        inProgressTasks: tasks.filter((t) => t.status === "in_progress").length,
-        needsReviewTasks: tasks.filter((t) => t.status === "needs_review").length,
-        doneTasks: tasks.filter((t) => t.status === "done").length,
+        openTasks: activeTasks.filter((t) => t.status === "open").length,
+        inProgressTasks: activeTasks.filter((t) => t.status === "in_progress").length,
+        needsReviewTasks: activeTasks.filter((t) => t.status === "needs_review").length,
+        doneTasks: activeTasks.filter((t) => t.status === "done").length,
+        archivedTasks: archivedTasksCount,
         activeLocks: locks.length,
         agreedDecisions: decisions.filter((d) => d.status === "agreed").length,
         openHandoffs: handoffs.filter((h) => !h.pickedUpBy).length,

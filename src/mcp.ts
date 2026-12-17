@@ -66,10 +66,16 @@ export function createPeerMcpServer(
           .max(200)
           .optional()
           .describe("How many recent A2A messages to include (default 40)."),
+        include_archived: z
+          .boolean()
+          .optional()
+          .describe("Include archived tasks on the board (default false)."),
       },
     },
-    async ({ message_limit }) => {
-      return jsonResult(store.getSnapshot(message_limit ?? 40));
+    async ({ message_limit, include_archived }) => {
+      return jsonResult(
+        store.getSnapshot(message_limit ?? 40, Boolean(include_archived))
+      );
     }
   );
 
@@ -301,6 +307,8 @@ export function createPeerMcpServer(
         claimed_by: z.string().optional(),
         tag: z.string().optional(),
         search: z.string().optional(),
+        include_archived: z.boolean().optional(),
+        archived_only: z.boolean().optional(),
       },
     },
     async (args) => {
@@ -309,6 +317,8 @@ export function createPeerMcpServer(
         claimedBy: args.claimed_by,
         tag: args.tag,
         search: args.search,
+        includeArchived: args.include_archived,
+        archivedOnly: args.archived_only,
       });
       return jsonResult({ tasks, count: tasks.length });
     }
